@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>ASCII Webcam</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #000;
+    color: #0f0;
+    font-family: 'Courier New', monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  h1 {
+    font-size: 16px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    color: #0f0;
+    text-shadow: 0 0 8px #0f0;
+    margin: 10px 0;
+  }
+  #asciiOutput {
+    white-space: pre;
+    font-size: 8px;
+    line-height: 8px;
+    letter-spacing: 1px;
+    background: #000;
+    padding: 10px;
+    border: 1px solid #0f0;
+    box-shadow: 0 0 20px rgba(0,255,0,0.4);
+  }
+  video, canvas { display: none; }
+  #startBtn {
+    background: #000;
+    color: #0f0;
+    border: 1px solid #0f0;
+    padding: 10px 20px;
+    font-family: inherit;
+    cursor: pointer;
+    letter-spacing: 2px;
+    margin-bottom: 10px;
+  }
+  #startBtn:hover {
+    background: #0f0;
+    color: #000;
+  }
+  #controls {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 10px;
+    align-items: center;
+    font-size: 12px;
+  }
+  input[type=range] { accent-color: #0f0; }
+  select {
+    background: #000;
+    color: #0f0;
+    border: 1px solid #0f0;
+    font-family: inherit;
+    padding: 4px;
+  }
+  #bootLine {
+    font-size: 11px;
+    color: #0a0;
+    height: 16px;
+    letter-spacing: 2px;
+  }
+  #displayWrap {
+    position: relative;
+    display: inline-block;
+  }
+  #scanline {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 12px;
+    background: linear-gradient(rgba(255,255,255,0) 0%, rgba(255,255,255,0.25) 50%, rgba(255,255,255,0) 100%);
+    pointer-events: none;
+    animation: sweep 3s linear infinite;
+    display: none;
+    box-shadow: 0 0 12px rgba(255,255,255,0.3);
+  }
+  #displayWrap.scanning #scanline { display: block; }
+  @keyframes sweep {
+    0%   { top: 0%; }
+    100% { top: calc(100% - 12px); }
+  }
+  #displayWrap.glitching #asciiOutput {
+    animation: glitchShift 0.18s steps(2) infinite;
+  }
+  @keyframes glitchShift {
+    0%   { transform: translate(0,0); text-shadow: 2px 0 red, -2px 0 cyan; }
+    25%  { transform: translate(-2px, 1px); text-shadow: -2px 0 red, 2px 0 cyan; }
+    50%  { transform: translate(2px, -1px); text-shadow: 2px 0 magenta, -2px 0 lime; }
+    75%  { transform: translate(-1px, 2px); text-shadow: -1px 0 red, 1px 0 cyan; }
+    100% { transform: translate(0,0); text-shadow: 2px 0 red, -2px 0 cyan; }
+  }
+  #displayWrap:fullscreen {
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #displayWrap:fullscreen #asciiOutput {
+    font-size: 14px;
+    line-height: 14px;
+  }
+</style>
+</head>
+<body>
+
+<h1>&gt; ASCII_WEBCAM.exe</h1>
+
+<div id="controls">
+  <button id="startBtn">INITIALIZE CAMERA</button>
+  <button id="stopBtn" style="display:none;">EXIT SIMULATION</button>
+  <label>RES: <input type="range" id="resSlider" min="40" max="140" value="90"></label>
+  <label>SHARP: <input type="range" id="contrastSlider" min="0" max="100" value="45"></label>
+  <label>THEME:
+    <select id="themeSelect">
+      <option value="green" selected>MATRIX GREEN</option>
+      <option value="cyan">CYBER BLUE</option>
+      <option value="red">ALERT RED</option>
+      <option value="amber">RETRO AMBER</option>
+      <option value="white">GHOST WHITE</option>
+      <option value="purple">SYNTHWAVE PURPLE</option>
+      <option value="true">TRUE COLOR</option>
+    </select>
+  </label>
+  <label>SYMBOLS:
+    <select id="symbolSelect">
+      <option value="classic" selected>CLASSIC</option>
+      <option value="blocks">BLOCKS</option>
+      <option value="binary">BINARY</option>
+      <option value="katakana">KATAKANA</option>
+      <option value="dots">DOTS/BRAILLE</option>
+      <option value="tech">HASH/TECH</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="glitchToggle"> GLITCH</label>
+  <button id="snapshotBtn">SNAPSHOT</button>
+  <button id="fullscreenBtn">FULLSCREEN</button>
+</div>
+
+<div id="displayWrap">
+  <div id="asciiOutput">waiting for camera access...</div>
+  <div id="scanline"></div>
+</div>
+<div id="bootLine"></div>
+
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const output = document.getElementById('asciiOutput');
+const bootLine = document.getElementById('bootLine');
+const displayWrap = document.getElementById('displayWrap');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const resSlider = document.getElementById('resSlider');
+const contrastSlider = document.getElementById('contrastSlider');
+const themeSelect = document.getElementById('themeSelect');
+const symbolSelect = document.getElementById('symbolSelect');
+const glitchToggle = document.getElementById('glitchToggle');
+const snapshotBtn = document.getElementById('snapshotBtn');
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+
+const SYMBOL_SETS = {
+  classic:  "@@%%##**++==--::..   ",
+  blocks:   "██▓▓▒▒░░    ",
+  binary:   "10101010    ",
+  katakana: "ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘｱﾎﾃﾏｹﾒｴｶｷﾑﾕﾗｾﾈｽﾀﾇﾍ    ",
+  dots:     "⣿⣷⣯⣟⡿⢿⣻⣽⣾    ",
+  tech:     "#$%&@!*+;:,. "
+};
+
+// Denser character ramp = more visible steps = sharper looking image
+let chars = SYMBOL_SETS.classic;
+let cols = parseInt(resSlider.value);
+let contrastAmt = parseInt(contrastSlider.value);
+let running = false;
+let currentStream = null;
+let lastFrameGrid = []; // stores {char, color} per cell for snapshot export
+
+symbolSelect.addEventListener('change', () => {
+  chars = SYMBOL_SETS[symbolSelect.value] || SYMBOL_SETS.classic;
+});
+
+glitchToggle.addEventListener('change', () => {
+  displayWrap.classList.toggle('glitching', glitchToggle.checked);
+});
+
+fullscreenBtn.addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    displayWrap.requestFullscreen().catch(() => {});
+  } else {
+    document.exitFullscreen();
+  }
+});
+
+snapshotBtn.addEventListener('click', () => {
+  if (!lastFrameGrid.length) return;
+  const rows = lastFrameGrid.length;
+  const gridCols = lastFrameGrid[0].length;
+  const cellW = 9, cellH = 11;
+
+  const snapCanvas = document.createElement('canvas');
+  snapCanvas.width = gridCols * cellW;
+  snapCanvas.height = rows * cellH;
+  const sctx = snapCanvas.getContext('2d');
+  sctx.fillStyle = "#000";
+  sctx.fillRect(0, 0, snapCanvas.width, snapCanvas.height);
+  sctx.font = "10px monospace";
+  sctx.textBaseline = "top";
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < gridCols; x++) {
+      const cell = lastFrameGrid[y][x];
+      if (!cell || cell.char === " ") continue;
+      sctx.fillStyle = cell.color;
+      sctx.fillText(cell.char, x * cellW, y * cellH);
+    }
+  }
+
+  const link = document.createElement('a');
+  link.download = `ascii_snapshot_${Date.now()}.png`;
+  link.href = snapCanvas.toDataURL('image/png');
+  link.click();
+});
+
+const THEMES = {
+  green:  [0, 255, 70],
+  cyan:   [0, 220, 255],
+  red:    [255, 40, 40],
+  amber:  [255, 176, 0],
+  white:  [230, 230, 230],
+  purple: [190, 60, 255]
+};
+
+startBtn.addEventListener('click', async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    currentStream = stream;
+    video.srcObject = stream;
+    startBtn.style.display = "none";
+    stopBtn.style.display = "inline-block";
+    await bootSequence();
+    running = true;
+    displayWrap.classList.add('scanning');
+    requestAnimationFrame(renderFrame);
+  } catch (err) {
+    output.textContent = "camera access denied or unavailable:\n" + err.message;
+  }
+});
+
+stopBtn.addEventListener('click', () => {
+  running = false;
+  if (currentStream) {
+    currentStream.getTracks().forEach(track => track.stop());
+    currentStream = null;
+  }
+  video.srcObject = null;
+  output.textContent = "simulation terminated.\ncamera released.";
+  bootLine.textContent = "";
+  displayWrap.classList.remove('scanning');
+  lastFrameGrid = [];
+  startBtn.style.display = "inline-block";
+  startBtn.textContent = "INITIALIZE CAMERA";
+  stopBtn.style.display = "none";
+});
+
+resSlider.addEventListener('input', () => {
+  cols = parseInt(resSlider.value);
+});
+
+contrastSlider.addEventListener('input', () => {
+  contrastAmt = parseInt(contrastSlider.value);
+});
+
+themeSelect.addEventListener('change', () => {
+  const t = THEMES[themeSelect.value] || THEMES.green;
+  const rgbStr = `rgb(${t[0]},${t[1]},${t[2]})`;
+  output.style.borderColor = rgbStr;
+  output.style.boxShadow = `0 0 20px rgba(${t[0]},${t[1]},${t[2]},0.4)`;
+});
+function applyContrast(value, amount) {
+  const factor = (259 * (amount + 255)) / (255 * (259 - amount));
+  return clamp(factor * (value - 128) + 128, 0, 255);
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+// Matrix-style materialize intro: random glyphs settle into place before the live feed starts
+function bootSequence() {
+  return new Promise((resolve) => {
+    const rows = 40;
+    const gridCols = 90;
+    const bootChars = "@#%*+=-:.<>/\\|01";
+    const messages = [
+      "> establishing video handshake...",
+      "> calibrating photon sensors...",
+      "> mapping luminance to glyphs...",
+      "> rendering silhouette matrix..."
+    ];
+    let msgIndex = 0;
+    bootLine.textContent = messages[0];
+
+    const totalFrames = 26;
+    let frame = 0;
+    const theme = THEMES[themeSelect.value] || THEMES.green;
+    const [r, g, b] = theme;
+
+    const timer = setInterval(() => {
+      frame++;
+      let str = "";
+      // as frames progress, density of "settled" (blank/space) cells increases,
+      // simulating the noise collapsing into a clean frame
+      const settleRatio = frame / totalFrames;
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < gridCols; x++) {
+          if (Math.random() < settleRatio * 0.8) {
+            str += "&nbsp;";
+          } else {
+            const c = bootChars[Math.floor(Math.random() * bootChars.length)];
+            str += c;
+          }
+        }
+        str += "\n";
+      }
+      output.style.color = `rgb(${r},${g},${b})`;
+      output.innerHTML = str;
+
+      if (frame % 7 === 0 && msgIndex < messages.length - 1) {
+        msgIndex++;
+        bootLine.textContent = messages[msgIndex];
+      }
+
+      if (frame >= totalFrames) {
+        clearInterval(timer);
+        bootLine.textContent = "> live feed online.";
+        setTimeout(() => { bootLine.textContent = ""; }, 1200);
+        resolve();
+      }
+    }, 45);
+  });
+}
+
+function renderFrame() {
+  if (!running) return;
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+
+  if (vw && vh) {
+    const rows = Math.floor(cols * (vh / vw) * 0.5); // 0.5 to correct for char aspect ratio
+    canvas.width = cols;
+    canvas.height = rows;
+
+    // mirror the image so it acts like a mirror
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, -cols, 0, cols, rows);
+    ctx.restore();
+
+    const frame = ctx.getImageData(0, 0, cols, rows).data;
+    let asciiStr = "";
+    const themeKey = themeSelect.value;
+    const isTrueColor = themeKey === "true";
+    const theme = THEMES[themeKey] || THEMES.green;
+    const newGrid = [];
+
+    for (let y = 0; y < rows; y++) {
+      let line = "";
+      const gridRow = [];
+      for (let x = 0; x < cols; x++) {
+        const idx = (y * cols + x) * 4;
+        // scale contrast slider (0-100) into a -128..128 style amount, centered so 45 ~= mild boost
+        const contrastVal = (contrastAmt - 45) * 4;
+
+        const r = applyContrast(frame[idx], contrastVal);
+        const g = applyContrast(frame[idx + 1], contrastVal);
+        const b = applyContrast(frame[idx + 2], contrastVal);
+
+        const brightness = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+        const charIndex = Math.floor((1 - brightness) * (chars.length - 1));
+        const char = chars[charIndex];
+
+        if (char === " ") {
+          line += "&nbsp;";
+          gridRow.push({ char: " ", color: "#000" });
+          continue;
+        }
+
+        let colorStr;
+        if (isTrueColor) {
+          colorStr = `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+        } else {
+          // tint theme color by pixel brightness so brighter areas pop and dark areas stay dim = sharper silhouette
+          const tintFactor = clamp(0.35 + brightness * 0.9, 0, 1);
+          const tr = Math.round(theme[0] * tintFactor);
+          const tg = Math.round(theme[1] * tintFactor);
+          const tb = Math.round(theme[2] * tintFactor);
+          colorStr = `rgb(${tr},${tg},${tb})`;
+        }
+        line += `<span style="color:${colorStr}">${char}</span>`;
+        gridRow.push({ char, color: colorStr });
+      }
+      asciiStr += line + "\n";
+      newGrid.push(gridRow);
+    }
+    output.innerHTML = asciiStr;
+    lastFrameGrid = newGrid;
+  }
+
+  requestAnimationFrame(renderFrame);
+}
+</script>
+
+</body>
+</html>
